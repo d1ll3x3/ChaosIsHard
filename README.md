@@ -25,7 +25,6 @@ There is no network code in the mod itself.
 | `no_air_control` | Numpad * | 10s | Removes air control. |
 | `slowmo` | Numpad - | 0.5x, 8s | Slow motion. **Host only.** |
 | `speedup` | Numpad + | 1.75x, 8s | Fast forward. **Host only.** |
-
 | `freeze` | F1 | 3s | Locks Flippy in place mid-air and ignores input. Very aggressive, keep it short. |
 | `moon_jump` | F2 | 1.8x, 10s | Multiplies jump force. Shared tuning. |
 | `ice` | F3 | 0.2x, 12s | Cuts angular damping, Flippy slides everywhere. Shared tuning. |
