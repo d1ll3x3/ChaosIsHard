@@ -47,7 +47,12 @@ namespace ChaosIsHard.Effects
                 return;
             }
 
-            float size = manager.SyncedSizeMultiplier;
+            // In Personal mode the session multiplier says nothing about us, so the
+            // compensation follows our own size instead. Every machine works out its own,
+            // which is exactly right here: nobody else's physics depends on it.
+            float size = Sync.Lobby.IsPersonal
+                ? manager.SyncedSizeMultiplier * (ChaosNetwork.Sizes?.LocalMultiplier ?? 1f)
+                : manager.SyncedSizeMultiplier;
 
             if (size <= 0f)
             {
@@ -99,6 +104,9 @@ namespace ChaosIsHard.Effects
                 ? ChaosNetwork.RemoteWeightInfluence
                 : settings.SizeWeightInfluence.Value;
 
+        // HasRemoteInfluences is switched off in Personal mode, so both of these fall back to
+        // the local setting there without needing to know about the mode themselves.
+
         /// <summary>
         /// Cancels out the spin change that resizing causes by itself.
         ///
@@ -130,12 +138,14 @@ namespace ChaosIsHard.Effects
             SharedAssetGuard.Acquire(playerSettings);
             holdsSharedAsset = true;
 
-            float pristine = SharedAssetGuard.PristineValue(SharedField.TorqueStrength);
-            SharedAssetGuard.Write(playerSettings, SharedField.TorqueStrength, pristine * factor);
+            // The baseline, not the game's own value: the compensation has to be relative to
+            // whatever torque the player tuned, or resizing would quietly undo their setting.
+            float baseline = SharedAssetGuard.BaselineValue("torque_strength");
+            SharedAssetGuard.Write(playerSettings, "torque_strength", baseline * factor);
 
             ChaosPlugin.Logger.LogInfo(
                 $"size {size:0.00} ({NetRole.Label}): inertia x{inertiaRatio:0.00}, torque " +
-                $"{pristine:0.0} -> {pristine * factor:0.0} (spin fix {influence:0.00})");
+                $"{baseline:0.0} -> {baseline * factor:0.0} (spin fix {influence:0.00})");
         }
 
         private void ApplyWeight(float size, float influence)

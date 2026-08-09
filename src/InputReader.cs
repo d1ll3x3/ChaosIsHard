@@ -98,6 +98,42 @@ namespace ChaosIsHard
         }
 
         /// <summary>
+        /// The character a key stands for when typing a name, or '\0' when it does not
+        /// stand for one.
+        ///
+        /// Hand-rolled because GUI.TextField crashes in this build and the Input System's
+        /// text events are not reachable through the interop. It reads physical key
+        /// positions on a US layout, like every other bind in the mod, which is good enough
+        /// for naming a preset.
+        /// </summary>
+        public static char TypedChar(Key key, bool shift)
+        {
+            if (key >= Key.A && key <= Key.Z)
+            {
+                char letter = (char)('a' + (key - Key.A));
+                return shift ? char.ToUpperInvariant(letter) : letter;
+            }
+
+            if (key >= Key.Digit1 && key <= Key.Digit9)
+            {
+                return (char)('1' + (key - Key.Digit1));
+            }
+
+            if (key >= Key.Numpad1 && key <= Key.Numpad9)
+            {
+                return (char)('1' + (key - Key.Numpad1));
+            }
+
+            return key switch
+            {
+                Key.Digit0 or Key.Numpad0 => '0',
+                Key.Space => ' ',
+                Key.Minus or Key.NumpadMinus => '-',
+                _ => '\0',
+            };
+        }
+
+        /// <summary>
         /// Logs every key pressed this frame. Some stream integrations send virtual keys
         /// instead of scancodes, and this is the quickest way to see what actually arrives.
         /// </summary>

@@ -1,40 +1,44 @@
 using System;
 using System.Collections.Generic;
+using ChaosIsHard.Tuning;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 namespace ChaosIsHard.Menu
 {
     /// <summary>
-    /// In-game settings menu.
+    /// In-game settings menu, split into pages: the effects, one page per group of player
+    /// tunables, the global options, and the preset browser.
     ///
-    /// Navigated entirely by keyboard, on purpose. GUI.Button and GUI.TextField are
-    /// stripped in this IL2CPP build and crash the game, and the IMGUI event pipeline is
-    /// unreliable here, so the menu reads input through the Input System in Update like
-    /// the rest of the mod and OnGUI only ever draws labels and rectangles.
+    /// Driven by keyboard and mouse alike. Neither is the real one: hovering a row selects
+    /// it and clicking a field runs the very same Adjust/Reset/Bind the arrow keys run, so
+    /// there is one path through the model however you got there.
+    ///
+    /// Drawing goes through MenuDraw for a reason: GUI.Button and GUI.TextField are stripped
+    /// in this IL2CPP build and crash the game, so everything is labels and filled rectangles
+    /// with hit tests underneath, and keys are read through the Input System in Update like
+    /// the rest of the mod rather than from the IMGUI event pipeline.
     ///
     /// Everything it edits is a BepInEx ConfigEntry, so changes apply immediately and are
-    /// written to com.dani.chaosishard.cfg like any other setting.
+    /// written to ChaosIsHard.cfg like any other setting.
     /// </summary>
     internal sealed class ChaosMenu
     {
         private const float RowHeight = 22f;
-        private const float LabelWidth = 210f;
-        private const float FieldWidth = 108f;
+        private const float LabelWidth = 230f;
         private const float Padding = 22f;
+        private const float TabWidth = 104f;
+        private const float ArrowWidth = 18f;
         private const int VisibleRows = 18;
 
-        private static readonly Color Backdrop = new(0.04f, 0.04f, 0.06f, 0.93f);
-        private static readonly Color HeaderColor = new(1f, 0.55f, 0.2f);
-        private static readonly Color SelectionColor = new(1f, 0.45f, 0.15f, 0.22f);
-        private static readonly Color FieldSelected = new(1f, 0.8f, 0.35f);
-        private static readonly Color FieldNormal = new(0.78f, 0.78f, 0.8f);
-        private static readonly Color Dimmed = new(0.55f, 0.55f, 0.6f);
-        private static readonly Color HintColor = new(0.82f, 0.84f, 0.9f);
-
         private readonly ChaosSettings settings;
-        private readonly List<MenuRow> rows;
+        private readonly PlayerTuning tuning;
+        private readonly PresetHub presets;
 
+        private List<MenuTab> tabs;
+        private int catalogVersion = -1;
+
+        private int tab;
         private int row;
         private int field;
         private int scroll;
@@ -54,6 +58,7 @@ namespace ChaosIsHard.Menu
         private GUIStyle hintStyle;
         private GUIStyle roleStyle;
         private GUIStyle footerStyle;
+        private GUIStyle tabStyle;
 
         // Blocker token for the game's own jump block list, created on first use.
         private Il2CppSystem.Object jumpToken;
@@ -62,13 +67,20 @@ namespace ChaosIsHard.Menu
 
         public bool IsOpen { get; private set; }
 
+        /// <summary>True while a text field is eating keystrokes and the menu key must not close it.</summary>
+        public bool IsCapturingText => IsOpen && presets.IsTyping;
+
         private string closeKeyLabel => settings.MenuKey.Value.ToString();
 
-        public ChaosMenu(ChaosSettings settings)
+        private MenuTab Current => tabs[Mathf.Clamp(tab, 0, tabs.Count - 1)];
+
+        public ChaosMenu(ChaosSettings settings, PlayerTuning tuning)
         {
             this.settings = settings;
-            rows = MenuModel.Build(settings);
-            row = FirstSelectable();
+            this.tuning = tuning;
+
+            presets = new PresetHub(settings, tuning);
+            Rebuild();
         }
 
         public void Toggle()
@@ -78,6 +90,8 @@ namespace ChaosIsHard.Menu
 
             if (IsOpen)
             {
+                presets.Refresh();
+
                 // Remembered rather than assumed, so closing the menu from a screen that
                 // already had a free cursor does not lock it away.
                 savedLockState = Cursor.lockState;
@@ -110,14 +124,63 @@ namespace ChaosIsHard.Menu
             // a fresh instance while the menu is up, and the block lives on the instance.
             SetGameInputBlocked(true);
 
+            // The spin-to-torque rows only exist once a live asset has been seen, which can
+            // happen long after the menu was first built.
+            if (catalogVersion != TuningCatalog.Version)
+            {
+                Rebuild();
+            }
+
             if (capturingKey)
             {
                 CaptureKey();
                 return;
             }
 
+            if (Current.IsPresets)
+            {
+                if (!presets.IsTyping)
+                {
+                    SwitchTabs();
+                }
+
+                presets.Tick();
+                return;
+            }
+
+            // A page can be shorter than the one it was left on, and Rebuild can shrink the
+            // one being looked at, so the cursor is pinned back inside before it is used.
+            row = Mathf.Clamp(row, 0, Mathf.Max(0, Current.Rows.Count - 1));
+
+            SwitchTabs();
             MoveSelection();
             EditSelection();
+        }
+
+        private void SwitchTabs()
+        {
+            if (InputReader.WasPressedThisFrame(Key.Q))
+            {
+                SelectTab(tab - 1);
+            }
+
+            if (InputReader.WasPressedThisFrame(Key.E))
+            {
+                SelectTab(tab + 1);
+            }
+        }
+
+        private void SelectTab(int index)
+        {
+            tab = (index % tabs.Count + tabs.Count) % tabs.Count;
+            row = FirstSelectable();
+            field = 0;
+            scroll = 0;
+
+            if (Current.IsPresets)
+            {
+                presets.Refresh();
+            }
         }
 
         private void MoveSelection()
@@ -144,7 +207,7 @@ namespace ChaosIsHard.Menu
 
             if (InputReader.WasPressedThisFrame(Key.Tab))
             {
-                int count = rows[row].Fields.Length;
+                int count = Current.Rows[row].Fields.Length;
                 if (count > 0)
                 {
                     field = (field + (InputReader.ShiftHeld ? -1 : 1) + count) % count;
@@ -154,7 +217,7 @@ namespace ChaosIsHard.Menu
 
         private void EditSelection()
         {
-            MenuRow current = rows[row];
+            MenuRow current = Current.Rows[row];
             if (current.Fields.Length == 0)
             {
                 return;
@@ -165,35 +228,61 @@ namespace ChaosIsHard.Menu
 
             if (InputReader.WasPressedThisFrame(Key.Enter) || InputReader.WasPressedThisFrame(Key.NumpadEnter))
             {
-                if (target.IsKey)
-                {
-                    capturingKey = true;
-                    return;
-                }
-
-                target.Adjust(1, false);
+                Activate(current, target);
             }
 
             if (InputReader.WasPressedThisFrame(Key.Delete) || InputReader.WasPressedThisFrame(Key.Backspace))
             {
-                target.Reset?.Invoke();
+                if (!IsDisabled(current, target))
+                {
+                    target.Reset?.Invoke();
+                }
             }
 
             bool fast = InputReader.ShiftHeld;
 
-            if (!target.IsKey)
+            if (target.Kind != FieldKind.Key)
             {
                 if (InputReader.WasPressedOrRepeating(Key.LeftArrow, ref leftRepeat))
                 {
-                    target.Adjust(-1, fast);
+                    Adjust(current, target, -1, fast);
                 }
 
                 if (InputReader.WasPressedOrRepeating(Key.RightArrow, ref rightRepeat))
                 {
-                    target.Adjust(1, fast);
+                    Adjust(current, target, 1, fast);
                 }
             }
         }
+
+        /// <summary>Enter, or a click on a field that has no direction to it.</summary>
+        private void Activate(MenuRow entry, MenuField target)
+        {
+            if (IsDisabled(entry, target))
+            {
+                return;
+            }
+
+            if (target.Kind == FieldKind.Key)
+            {
+                capturingKey = true;
+                return;
+            }
+
+            target.Adjust(1, false);
+        }
+
+        private void Adjust(MenuRow entry, MenuField target, int direction, bool fast)
+        {
+            if (!IsDisabled(entry, target))
+            {
+                target.Adjust(direction, fast);
+            }
+        }
+
+        /// <summary>A row can be off for its own reasons, and a field can be the host's call.</summary>
+        private static bool IsDisabled(MenuRow entry, MenuField target) =>
+            entry.DisabledReason?.Invoke() != null || target?.LockedReason?.Invoke() != null;
 
         /// <summary>
         /// Stops the game from reacting to the keys used to drive the menu. It goes through
@@ -253,12 +342,24 @@ namespace ChaosIsHard.Menu
                 return;
             }
 
-            rows[row].Fields[field].Bind?.Invoke(pressed);
+            Current.Rows[row].Fields[field].Bind?.Invoke(pressed);
             settings.Validate();
+        }
+
+        private void Rebuild()
+        {
+            tabs = MenuModel.Build(settings, tuning);
+            catalogVersion = TuningCatalog.Version;
+
+            tab = Mathf.Clamp(tab, 0, tabs.Count - 1);
+            row = FirstSelectable();
+            field = 0;
+            scroll = 0;
         }
 
         private void Step(int direction)
         {
+            List<MenuRow> rows = Current.Rows;
             int next = row;
 
             for (int i = 0; i < rows.Count; i++)
@@ -291,11 +392,13 @@ namespace ChaosIsHard.Menu
                 scroll = row - VisibleRows + 2;
             }
 
-            scroll = Mathf.Clamp(scroll, 0, Mathf.Max(0, rows.Count - VisibleRows));
+            scroll = Mathf.Clamp(scroll, 0, Mathf.Max(0, Current.Rows.Count - VisibleRows));
         }
 
         private int FirstSelectable()
         {
+            List<MenuRow> rows = Current.Rows;
+
             for (int i = 0; i < rows.Count; i++)
             {
                 if (!rows[i].IsHeader)
@@ -311,12 +414,12 @@ namespace ChaosIsHard.Menu
         {
             EnsureStyles();
 
-            float width = LabelWidth + FieldWidth * 4f + Padding * 2f;
-            float height = (VisibleRows + 5) * RowHeight;
+            float width = LabelWidth + 108f * 4f + Padding * 2f;
+            float height = (VisibleRows + 7) * RowHeight;
             float x = (Screen.width - width) * 0.5f;
             float y = (Screen.height - height) * 0.5f;
 
-            Fill(new Rect(x, y, width, height), Backdrop);
+            MenuDraw.Fill(new Rect(x, y, width, height), MenuDraw.Backdrop);
 
             float cursorY = y + 10f;
             float inner = width - Padding * 2f;
@@ -324,28 +427,26 @@ namespace ChaosIsHard.Menu
             GUI.Label(new Rect(x + Padding, cursorY, inner, RowHeight),
                 "CHAOS IS HARD  ·  SETTINGS", headerStyle);
             GUI.Label(new Rect(x + Padding, cursorY, inner, RowHeight), NetRole.Label, roleStyle);
-            cursorY += RowHeight;
+            cursorY += RowHeight * 1.2f;
 
-            // Two short lines rather than one long one: at this width a single line ran off
-            // the panel.
-            if (capturingKey)
-            {
-                GUI.Label(new Rect(x + Padding, cursorY, inner, RowHeight),
-                    "press a key to bind it   ·   Esc cancels", hintStyle);
-                cursorY += RowHeight * 1.6f;
-            }
-            else
-            {
-                GUI.Label(new Rect(x + Padding, cursorY, inner, RowHeight),
-                    "↑↓ row    Tab field    ←→ change  (Shift = bigger steps)", hintStyle);
-                cursorY += RowHeight * 0.85f;
+            DrawTabs(x + Padding, cursorY, inner);
+            cursorY += RowHeight * 1.6f;
 
-                GUI.Label(new Rect(x + Padding, cursorY, inner, RowHeight),
-                    $"Enter toggle / rebind    Del default    {closeKeyLabel} close", hintStyle);
-                cursorY += RowHeight * 1.1f;
+            var body = new Rect(x + Padding, cursorY, inner, y + height - cursorY - RowHeight * 0.6f);
+
+            if (Current.IsPresets)
+            {
+                presets.Draw(body);
+                return;
             }
 
+            DrawHints(body);
+            cursorY += capturingKey ? RowHeight * 1.6f : RowHeight * 1.95f;
+
+            List<MenuRow> rows = Current.Rows;
             int last = Mathf.Min(rows.Count, scroll + VisibleRows);
+
+            var list = new Rect(x, cursorY, width, (last - scroll) * RowHeight);
 
             for (int i = scroll; i < last; i++)
             {
@@ -353,11 +454,58 @@ namespace ChaosIsHard.Menu
                 cursorY += RowHeight;
             }
 
+            // After the rows, not before: a value field under the cursor gets the wheel
+            // first, and the list only scrolls with what none of them took.
+            HandleListScroll(list, rows.Count);
+
             if (rows.Count > VisibleRows)
             {
                 GUI.Label(new Rect(x + Padding, y + height - RowHeight * 1.2f, inner, RowHeight),
                     $"{row + 1} / {rows.Count}", footerStyle);
             }
+        }
+
+        private void DrawTabs(float x, float y, float width)
+        {
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                var rect = new Rect(x + i * (TabWidth + 4f), y, TabWidth, RowHeight * 1.2f);
+
+                if (MenuDraw.Button(rect, tabs[i].Title, tabStyle,
+                        i == tab ? MenuDraw.ButtonHot : MenuDraw.ButtonFace, false) && i != tab)
+                {
+                    SelectTab(i);
+                }
+            }
+        }
+
+        private void DrawHints(Rect body)
+        {
+            if (capturingKey)
+            {
+                GUI.Label(new Rect(body.x, body.y, body.width, RowHeight),
+                    "press a key to bind it   ·   Esc cancels", hintStyle);
+                return;
+            }
+
+            // Two short lines rather than one long one: at this width a single line ran off
+            // the panel.
+            GUI.Label(new Rect(body.x, body.y, body.width, RowHeight),
+                "↑↓ row   Tab field   ←→ change (Shift = bigger)   Q/E page", hintStyle);
+
+            GUI.Label(new Rect(body.x, body.y + RowHeight * 0.85f, body.width, RowHeight),
+                $"Wheel over a value changes it    Del default    {closeKeyLabel} close", hintStyle);
+        }
+
+        private void HandleListScroll(Rect list, int rowCount)
+        {
+            float wheel = MouseInput.ScrollOver(list);
+            if (wheel == 0f)
+            {
+                return;
+            }
+
+            scroll = Mathf.Clamp(scroll - (int)wheel * 2, 0, Mathf.Max(0, rowCount - VisibleRows));
         }
 
         private void DrawRow(MenuRow entry, int index, float x, float y, float width)
@@ -368,16 +516,28 @@ namespace ChaosIsHard.Menu
                 return;
             }
 
+            var rowRect = new Rect(x + 8f, y, width - 16f, RowHeight);
+
+            // Hovering picks the row up, so the arrow keys carry on from wherever the mouse
+            // left off instead of from a selection the player can no longer see. Only while
+            // the cursor is moving, or a cursor parked over the list would undo every
+            // keypress.
+            if (index != row && MouseInput.Moved && MouseInput.Hover(rowRect))
+            {
+                row = index;
+                field = 0;
+            }
+
             bool selected = index == row;
             if (selected)
             {
-                Fill(new Rect(x + 8f, y, width - 16f, RowHeight), SelectionColor);
+                MenuDraw.Fill(rowRect, MenuDraw.Selection);
             }
 
             string reason = entry.DisabledReason?.Invoke();
             bool dimmed = reason != null;
 
-            labelStyle.normal.textColor = dimmed ? Dimmed : (selected ? FieldSelected : Color.white);
+            labelStyle.normal.textColor = dimmed ? MenuDraw.Dimmed : (selected ? MenuDraw.Highlight : Color.white);
             GUI.Label(new Rect(x + 20f, y, LabelWidth, RowHeight), entry.Label, labelStyle);
 
             float fieldX = x + 20f + LabelWidth;
@@ -385,33 +545,96 @@ namespace ChaosIsHard.Menu
             for (int i = 0; i < entry.Fields.Length; i++)
             {
                 MenuField target = entry.Fields[i];
-                bool active = selected && i == field;
+                var rect = new Rect(fieldX, y, target.Width, RowHeight);
+                string locked = target.LockedReason?.Invoke();
 
-                fieldStyle.normal.textColor = dimmed ? Dimmed : (active ? FieldSelected : FieldNormal);
+                DrawField(entry, index, i, target, rect, dimmed || locked != null, selected && i == field);
+                fieldX += target.Width;
 
-                string text = capturingKey && active ? "[ ... ]" : target.Text();
-                GUI.Label(new Rect(fieldX, y, FieldWidth, RowHeight),
-                    active ? $"‹{text}›" : text, fieldStyle);
-
-                fieldX += FieldWidth;
+                reason ??= locked;
             }
 
-            if (dimmed && selected)
+            if (reason != null && selected)
             {
-                GUI.Label(new Rect(fieldX, y, 200f, RowHeight), reason, hintStyle);
+                GUI.Label(new Rect(fieldX, y, 220f, RowHeight), reason, hintStyle);
             }
         }
 
-        private static void Fill(Rect rect, Color color)
+        private void DrawField(MenuRow entry, int rowIndex, int fieldIndex, MenuField target,
+            Rect rect, bool dimmed, bool active)
         {
-            Color previous = GUI.color;
-            GUI.color = color;
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = previous;
+            string text = capturingKey && active ? "[ ... ]" : target.Text();
+
+            if (target.Kind == FieldKind.Button)
+            {
+                if (MenuDraw.Button(rect, text, fieldStyle, MenuDraw.ButtonFace, active) && !dimmed)
+                {
+                    row = rowIndex;
+                    field = fieldIndex;
+                    target.Adjust(1, false);
+                }
+
+                return;
+            }
+
+            fieldStyle.normal.textColor = dimmed
+                ? MenuDraw.Dimmed
+                : active ? MenuDraw.Highlight : MenuDraw.Normal;
+
+            bool stepper = target.Kind == FieldKind.Value && !dimmed;
+            var valueRect = rect;
+
+            // The wheel over a number changes it. Quicker than aiming at an 18px arrow, and
+            // it works whether or not the row is the selected one.
+            if (stepper)
+            {
+                float wheel = MouseInput.ScrollOver(rect);
+                if (wheel != 0f)
+                {
+                    row = rowIndex;
+                    field = fieldIndex;
+                    Adjust(entry, target, (int)wheel, InputReader.ShiftHeld);
+                }
+            }
+
+            // Arrows appear on the selected row, for anyone who would rather click than roll.
+
+            if (stepper && active)
+            {
+                valueRect = new Rect(rect.x + ArrowWidth, rect.y, rect.width - ArrowWidth * 2f, rect.height);
+
+                if (MenuDraw.Button(new Rect(rect.x, rect.y, ArrowWidth, rect.height), "‹",
+                        fieldStyle, MenuDraw.ButtonFace, false))
+                {
+                    Adjust(entry, target, -1, InputReader.ShiftHeld);
+                }
+
+                if (MenuDraw.Button(new Rect(rect.xMax - ArrowWidth, rect.y, ArrowWidth, rect.height), "›",
+                        fieldStyle, MenuDraw.ButtonFace, false))
+                {
+                    Adjust(entry, target, 1, InputReader.ShiftHeld);
+                }
+            }
+
+            GUI.Label(valueRect, active && !stepper ? $"‹{text}›" : text, fieldStyle);
+
+            if (!MouseInput.Hit(valueRect))
+            {
+                return;
+            }
+
+            row = rowIndex;
+            field = fieldIndex;
+
+            // Clicking a number only picks it, so the arrows appear under the cursor and the
+            // second click is the one that moves it. Anything else has no direction, so the
+            // first click may as well do the thing.
+            if (!stepper)
+            {
+                Activate(entry, target);
+            }
         }
 
-        // This interop only exposes GUIStyle's parameterless constructor, so styles are
-        // built from scratch instead of copied from GUI.skin.
         private void EnsureStyles()
         {
             if (labelStyle != null)
@@ -419,28 +642,13 @@ namespace ChaosIsHard.Menu
                 return;
             }
 
-            labelStyle = Build(14, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
-            headerStyle = Build(15, FontStyle.Bold, HeaderColor, TextAnchor.MiddleLeft);
-            fieldStyle = Build(13, FontStyle.Normal, FieldNormal, TextAnchor.MiddleCenter);
-            hintStyle = Build(12, FontStyle.Normal, HintColor, TextAnchor.MiddleLeft);
-            roleStyle = Build(12, FontStyle.Bold, HeaderColor, TextAnchor.MiddleRight);
-            footerStyle = Build(11, FontStyle.Normal, Dimmed, TextAnchor.MiddleRight);
-        }
-
-        private static GUIStyle Build(int fontSize, FontStyle fontStyle, Color color, TextAnchor anchor)
-        {
-            var style = new GUIStyle
-            {
-                alignment = anchor,
-                fontSize = fontSize,
-                fontStyle = fontStyle,
-                richText = false,
-                wordWrap = false,
-            };
-
-            style.font = GUI.skin.label.font;
-            style.normal.textColor = color;
-            return style;
+            labelStyle = MenuDraw.Style(14, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
+            headerStyle = MenuDraw.Style(15, FontStyle.Bold, MenuDraw.Accent, TextAnchor.MiddleLeft);
+            fieldStyle = MenuDraw.Style(13, FontStyle.Normal, MenuDraw.Normal, TextAnchor.MiddleCenter);
+            hintStyle = MenuDraw.Style(12, FontStyle.Normal, MenuDraw.Hint, TextAnchor.MiddleLeft);
+            roleStyle = MenuDraw.Style(12, FontStyle.Bold, MenuDraw.Accent, TextAnchor.MiddleRight);
+            footerStyle = MenuDraw.Style(11, FontStyle.Normal, MenuDraw.Dimmed, TextAnchor.MiddleRight);
+            tabStyle = MenuDraw.Style(12, FontStyle.Bold, MenuDraw.Normal, TextAnchor.MiddleCenter);
         }
     }
 }

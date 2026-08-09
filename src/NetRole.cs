@@ -24,7 +24,20 @@ namespace ChaosIsHard
             }
         }
 
-        public static string Label => IsHost ? "HOST" : "CLIENT · local only";
+        public static string Label
+        {
+            get
+            {
+                if (Sync.Lobby.IsPersonal)
+                {
+                    return IsHost ? "HOST · personal" : "CLIENT · personal";
+                }
+
+                return IsHost ? "HOST"
+                    : Sync.RemoteParams.Any ? "CLIENT · host's settings"
+                    : "CLIENT · local only";
+            }
+        }
 
         public static void Invalidate() => nextRefresh = 0f;
 

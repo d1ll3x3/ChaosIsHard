@@ -96,6 +96,10 @@ namespace ChaosIsHard
 
             ProbeMultiplierRange(manager);
 
+            // Full asset dump first: it is what TuningCatalog is written against, and unlike
+            // the size and gravity probes below it costs nothing and changes nothing.
+            Tuning.SettingsDump.Log(player.Settings);
+
             ChaosPlugin.Logger.LogInfo("--- before ---");
             DumpScale(player);
             DumpGravity(manager);

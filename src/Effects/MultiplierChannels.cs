@@ -24,6 +24,9 @@ namespace ChaosIsHard.Effects
 
         /// <summary>RequestSetSynced*. Validated server-side against the streamer whitelist.</summary>
         Requested,
+
+        /// <summary>PersonalSize. Ours alone, and published so the others see it.</summary>
+        Personal,
     }
 
     /// <summary>
@@ -43,6 +46,20 @@ namespace ChaosIsHard.Effects
         public static MultiplierChannel Choose(MultiplierKind kind, HostSyncMode mode, bool isHost)
         {
             bool hasLocalPath = kind == MultiplierKind.Gravity;
+
+            // Everyone for themselves. Size gets its own per-player path and gravity is
+            // already local anyway. Time scale has neither and is refused outright: the
+            // clock is one thing the whole session has to agree on, and a client that ran
+            // its own would just be rubber-banded back by FishNet.
+            if (Sync.Lobby.IsPersonal)
+            {
+                return kind switch
+                {
+                    MultiplierKind.Size => MultiplierChannel.Personal,
+                    MultiplierKind.Gravity => MultiplierChannel.Local,
+                    _ => MultiplierChannel.None,
+                };
+            }
 
             switch (mode)
             {
@@ -66,6 +83,11 @@ namespace ChaosIsHard.Effects
 
         public static float Read(GameplayModifiersManager manager, MultiplierKind kind, MultiplierChannel channel)
         {
+            if (channel == MultiplierChannel.Personal)
+            {
+                return ChaosNetwork.Sizes?.LocalMultiplier ?? 1f;
+            }
+
             if (manager == null)
             {
                 return 1f;
@@ -88,7 +110,19 @@ namespace ChaosIsHard.Effects
         public static void Write(GameplayModifiersManager manager, MultiplierKind kind,
             MultiplierChannel channel, float value)
         {
-            if (manager == null || channel == MultiplierChannel.None)
+            if (channel == MultiplierChannel.None)
+            {
+                return;
+            }
+
+            // Goes nowhere near the manager: this one is ours alone.
+            if (channel == MultiplierChannel.Personal)
+            {
+                ChaosNetwork.Sizes?.SetLocal(value);
+                return;
+            }
+
+            if (manager == null)
             {
                 return;
             }

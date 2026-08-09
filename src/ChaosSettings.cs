@@ -48,6 +48,7 @@ namespace ChaosIsHard
         public ConfigEntry<bool> ChallengeMode { get; }
         public ConfigEntry<bool> AllowSharedAssetEffects { get; }
         public ConfigEntry<HostSyncMode> HostSync { get; }
+        public ConfigEntry<LobbyMode> LobbyMode { get; }
         public ConfigEntry<bool> LogAllKeyPresses { get; }
 
         public ConfigEntry<float> SizeSpinInfluence { get; }
@@ -57,9 +58,52 @@ namespace ChaosIsHard
 
         public IReadOnlyDictionary<string, EffectOptions> Effects { get; }
 
+        private readonly Dictionary<string, ConfigEntry<float>> tuning = new();
+
+        /// <summary>
+        /// The entry for one of the player tunables, bound the first time it is asked for.
+        ///
+        /// Lazy rather than bound in the constructor because the rows of the spin-to-torque
+        /// table are only discovered once a live asset is in hand, long after this object
+        /// exists. Binding the same key twice is not a problem, BepInEx hands back the entry
+        /// it already has.
+        ///
+        /// The default is NaN, meaning "leave whatever the game has". Half of these fields
+        /// have no documented default, and writing a guess into an asset shared by the whole
+        /// session would change the game for someone who never opened the menu. That is also
+        /// why there is no AcceptableValueRange here, it would reject NaN: the menu clamps
+        /// from TuningDef.Min/Max instead.
+        /// </summary>
+        internal ConfigEntry<float> TuningEntry(Tuning.TuningDef def)
+        {
+            if (!tuning.TryGetValue(def.Id, out ConfigEntry<float> entry))
+            {
+                entry = file.Bind("Tuning", def.Id, float.NaN,
+                    $"{def.Help} NaN keeps the game's own value.");
+
+                tuning[def.Id] = entry;
+            }
+
+            return entry;
+        }
+
+        /// <summary>
+        /// Fires with "Section/Key" whenever any entry changes, whether it was edited in the
+        /// menu, loaded from a preset or typed into the .cfg while the game is running.
+        /// ChaosNetwork uses it to push a change out at once instead of waiting for its
+        /// background sweep to come round to it.
+        /// </summary>
+        public event Action<string> SettingChanged;
+
         public ChaosSettings(ConfigFile config)
         {
             file = config;
+
+            file.SettingChanged += (_, args) =>
+            {
+                ConfigDefinition definition = args.ChangedSetting.Definition;
+                SettingChanged?.Invoke($"{definition.Section}/{definition.Key}");
+            };
 
             MenuKey = config.Bind("General", "MenuKey", Key.Insert,
                 "Opens the in-game settings menu.");
@@ -95,6 +139,12 @@ namespace ChaosIsHard
                 "Auto syncs to the whole lobby when you host and falls back to local otherwise. " +
                 "ForceLocal never touches the network. ForceRequest asks the server even as a " +
                 "client, which only works if the server has whitelisted your Steam id.");
+
+            LobbyMode = config.Bind("General", "LobbyMode", ChaosIsHard.LobbyMode.Shared,
+                "Shared: what you fire as host hits everyone, and your settings decide how it " +
+                "behaves. Personal: everyone for themselves, each player fires their own " +
+                "effects with their own settings and nothing lands on anybody else. Only the " +
+                "host's choice counts; a client follows whatever the host is in.");
 
             LogAllKeyPresses = config.Bind("General", "LogAllKeyPresses", false,
                 "Logs every key the game sees. Use it to check what your stream integration " +
@@ -150,6 +200,65 @@ namespace ChaosIsHard
             }
 
             Effects = effects;
+        }
+
+        /// <summary>
+        /// The key binds, which are what a "binds" preset carries.
+        ///
+        /// Kept separate from the parameters because the two are shared for different
+        /// reasons: a preset of parameters describes how the game should feel and travels
+        /// between people, while binds are personal and depend on what a stream integration
+        /// is set up to send.
+        /// </summary>
+        public IEnumerable<ConfigEntryBase> BindEntries()
+        {
+            yield return MenuKey;
+            yield return PanicKey;
+            yield return DiagnosticsKey;
+
+            foreach (EffectDef def in EffectCatalog.All)
+            {
+                yield return Effects[def.Id].Key;
+            }
+        }
+
+        /// <summary>Everything that is not a key bind, which is what a "params" preset carries.</summary>
+        public IEnumerable<ConfigEntryBase> ParamEntries()
+        {
+            yield return GlobalCooldown;
+            yield return Retrigger;
+            yield return ChallengeMode;
+            yield return AllowSharedAssetEffects;
+            yield return HostSync;
+            yield return LobbyMode;
+            yield return LogAllKeyPresses;
+            yield return SizeSpinInfluence;
+            yield return SizeWeightInfluence;
+            yield return OverlayScale;
+
+            foreach (EffectDef def in EffectCatalog.All)
+            {
+                EffectOptions options = Effects[def.Id];
+
+                yield return options.Enabled;
+
+                if (options.Duration != null)
+                {
+                    yield return options.Duration;
+                }
+
+                if (options.Magnitude != null)
+                {
+                    yield return options.Magnitude;
+                }
+            }
+
+            // Last, and read from the catalog rather than from the dictionary, so the rows
+            // discovered from the live asset are included once they exist.
+            foreach (Tuning.TuningDef def in Tuning.TuningCatalog.All)
+            {
+                yield return TuningEntry(def);
+            }
         }
 
         /// <summary>

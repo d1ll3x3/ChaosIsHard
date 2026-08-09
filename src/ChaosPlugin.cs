@@ -10,7 +10,7 @@ using Object = UnityEngine.Object;
 
 namespace ChaosIsHard
 {
-    [BepInPlugin(Guid, "Chaos Is Hard", "1.0.0")]
+    [BepInPlugin(Guid, "Chaos Is Hard", "1.1.0")]
     public class ChaosPlugin : BasePlugin
     {
         public const string Guid = "com.dani.chaosishard";
@@ -20,6 +20,9 @@ namespace ChaosIsHard
         internal static ChaosSettings Settings { get; private set; }
         internal static EffectRunner Runner { get; private set; }
 
+        /// <summary>Where the config and the presets live: the mod's own folder.</summary>
+        internal static string DataFolder { get; private set; }
+
         public override void Load()
         {
             Instance = this;
@@ -27,13 +30,17 @@ namespace ChaosIsHard
 
             // The config file lives next to the dll instead of BepInEx\config, so the whole
             // mod is one folder you can copy between installs and keep your binds.
-            string folder = Path.GetDirectoryName(typeof(ChaosPlugin).Assembly.Location);
-            string path = Path.Combine(folder ?? Paths.ConfigPath, "ChaosIsHard.cfg");
+            DataFolder = Path.GetDirectoryName(typeof(ChaosPlugin).Assembly.Location) ?? Paths.ConfigPath;
+            string path = Path.Combine(DataFolder, "ChaosIsHard.cfg");
 
             Settings = new ChaosSettings(new ConfigFile(path, true));
             Settings.Validate();
 
             Runner = new EffectRunner(Settings);
+
+            // Has to come after the settings exist and before anything can edit them: it
+            // watches for changes so the host pushes them out the moment they happen.
+            ChaosNetwork.Start(Settings);
 
             ClassInjector.RegisterTypeInIl2Cpp<ChaosBehaviour>();
 
@@ -52,6 +59,7 @@ namespace ChaosIsHard
             // Last chance to put the shared player settings asset back before the mod goes
             // away with an effect still applied.
             Runner?.RevertAll("unload");
+            SharedAssetGuard.RestoreVanilla(null);
             Settings?.Save();
             return true;
         }

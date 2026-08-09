@@ -6,22 +6,19 @@ namespace ChaosIsHard.Effects
     /// Multiplies one tunable on PlayerSettingsSO for the duration.
     ///
     /// That asset is shared by the whole session, so every one of these goes through
-    /// SharedAssetGuard: Acquire takes the pristine snapshot once, Release puts everything
-    /// back when the last of them ends. The new value is always computed from the pristine
-    /// value, never from whatever is there now, so two of these overlapping cannot compound.
+    /// SharedAssetGuard: Acquire takes the snapshots once, Release puts everything back when
+    /// the last of them ends. The new value is always computed from the baseline, never from
+    /// whatever is there now, so two of these overlapping cannot compound - and the baseline
+    /// is whatever the player tuned in the menu, so an effect expiring does not undo it.
     /// </summary>
     public sealed class SettingsTweakEffect : EffectBase
     {
-        /// <summary>
-        /// All of the fields this effect scales. Bounce needs four of them: multiplying
-        /// only BounceForceMultiplier does nothing visible because MaxBounceForce clamps
-        /// the result straight back down.
-        /// </summary>
-        private readonly SharedField[] fields;
+        /// <summary>TuningCatalog ids of the tunables this effect scales.</summary>
+        private readonly string[] fields;
 
         private bool acquired;
 
-        internal SettingsTweakEffect(params SharedField[] fields)
+        internal SettingsTweakEffect(params string[] fields)
         {
             this.fields = fields;
         }
@@ -49,9 +46,9 @@ namespace ChaosIsHard.Effects
             SharedAssetGuard.Acquire(settings);
             acquired = true;
 
-            foreach (SharedField field in fields)
+            foreach (string field in fields)
             {
-                SharedAssetGuard.Write(settings, field, SharedAssetGuard.PristineValue(field) * ctx.Magnitude);
+                SharedAssetGuard.Write(settings, field, SharedAssetGuard.BaselineValue(field) * ctx.Magnitude);
             }
         }
 

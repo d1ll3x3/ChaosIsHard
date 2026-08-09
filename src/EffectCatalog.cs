@@ -130,8 +130,10 @@ namespace ChaosIsHard
             new()
             {
                 Id = "gravity_high",
-                Display = "HEAVY",
-                Help = "Cranks gravity up.",
+                // Not "HEAVY": that is the mass effect further down, and the two are not the
+                // same thing. Gravity pulls Flippy down harder; mass changes how hard it hits.
+                Display = "HIGH GRAVITY",
+                Help = "Cranks gravity up. Pulls Flippy down harder without making it heavier.",
                 MagnitudeHelp = "Gravity multiplier while active.",
                 DefaultKey = Key.Numpad6,
                 DefaultDuration = 10f,
@@ -245,7 +247,7 @@ namespace ChaosIsHard
                 MaxMagnitude = 4f,
                 Group = EffectGroup.Jump,
                 Scope = EffectScope.SharedAsset,
-                Create = () => new SettingsTweakEffect(SharedField.JumpVerticalForce),
+                Create = () => new SettingsTweakEffect("jump_vertical_force"),
             },
             new()
             {
@@ -260,7 +262,7 @@ namespace ChaosIsHard
                 MaxMagnitude = 3f,
                 Group = EffectGroup.Physics,
                 Scope = EffectScope.SharedAsset,
-                Create = () => new SettingsTweakEffect(SharedField.AngularVelocityDemultiplier),
+                Create = () => new SettingsTweakEffect("angular_velocity_demultiplier"),
             },
             new()
             {
@@ -275,13 +277,14 @@ namespace ChaosIsHard
                 MaxMagnitude = 6f,
                 Group = EffectGroup.Physics,
                 Scope = EffectScope.SharedAsset,
-                Create = () => new SettingsTweakEffect(SharedField.TorqueStrength),
+                Create = () => new SettingsTweakEffect("torque_strength"),
             },
             new()
             {
                 Id = "heavy",
-                Display = "HEAVY",
-                Help = "Makes Flippy weigh more, which changes how hard it hits things.",
+                Display = "HEAVY (MASS)",
+                Help = "Makes Flippy weigh more, which changes how hard it hits things. " +
+                       "Gravity is left alone, so it does not fall any faster.",
                 MagnitudeHelp = "Mass multiplier.",
                 DefaultKey = Key.F5,
                 DefaultDuration = 12f,
@@ -331,7 +334,7 @@ namespace ChaosIsHard
                 MinMagnitude = 0.05f,
                 MaxMagnitude = 5f,
                 Scope = EffectScope.SharedAsset,
-                Create = () => new SettingsTweakEffect(SharedField.MaxFallSpeed),
+                Create = () => new SettingsTweakEffect("max_fall_speed"),
             },
             new()
             {
@@ -358,7 +361,7 @@ namespace ChaosIsHard
                 MinMagnitude = 0.1f,
                 MaxMagnitude = 6f,
                 Scope = EffectScope.SharedAsset,
-                Create = () => new SettingsTweakEffect(SharedField.JumpHorizontalForce),
+                Create = () => new SettingsTweakEffect("jump_horizontal_force"),
             },
             new()
             {

@@ -4,12 +4,13 @@ using UnityEngine;
 namespace ChaosIsHard.Effects
 {
     /// <summary>
-    /// Resizes Flippy through the game's synced size multiplier.
+    /// Resizes Flippy: through the game's session-wide multiplier in Shared mode, and through
+    /// PersonalSize in Personal mode, where it only ever changes the one player.
     ///
     /// The spin and weight that come with a size change are not handled here. They live in
-    /// SizeSideEffects, which every machine runs off the synced multiplier: this effect only
-    /// ever runs on the host, so doing it here left clients resized but spinning at the
-    /// untouched rate.
+    /// SizeSideEffects, which every machine runs off whichever multiplier is in force: in
+    /// Shared mode this effect only ever runs on the host, so doing it here left clients
+    /// resized but spinning at the untouched rate.
     /// </summary>
     public sealed class SizeEffect : EffectBase, IVerifiableEffect
     {
@@ -18,14 +19,16 @@ namespace ChaosIsHard.Effects
 
         public override bool Prepare(EffectContext ctx, out ChaosCommandResult reject)
         {
-            if (GameRefs.Modifiers == null)
+            channel = MultiplierChannels.Choose(MultiplierKind.Size,
+                ChaosPlugin.Settings.HostSync.Value, NetRole.IsHost);
+
+            // The personal path does not go through the manager at all, so it does not need
+            // one to be there.
+            if (channel != MultiplierChannel.Personal && GameRefs.Modifiers == null)
             {
                 reject = ChaosCommandResult.RejectedState;
                 return false;
             }
-
-            channel = MultiplierChannels.Choose(MultiplierKind.Size,
-                ChaosPlugin.Settings.HostSync.Value, NetRole.IsHost);
 
             if (channel == MultiplierChannel.None)
             {
@@ -40,7 +43,7 @@ namespace ChaosIsHard.Effects
         public override void Apply(EffectContext ctx)
         {
             GameplayModifiersManager manager = GameRefs.Modifiers;
-            if (manager == null)
+            if (manager == null && channel != MultiplierChannel.Personal)
             {
                 return;
             }
@@ -58,8 +61,14 @@ namespace ChaosIsHard.Effects
         public bool TookEffect(EffectContext ctx)
         {
             GameplayModifiersManager manager = GameRefs.Modifiers;
-            return manager != null &&
-                   !Mathf.Approximately(MultiplierChannels.Read(manager, MultiplierKind.Size, channel), baseline);
+
+            if (manager == null && channel != MultiplierChannel.Personal)
+            {
+                return false;
+            }
+
+            return !Mathf.Approximately(
+                MultiplierChannels.Read(manager, MultiplierKind.Size, channel), baseline);
         }
     }
 }

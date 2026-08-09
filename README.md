@@ -12,24 +12,24 @@ There is no network code in the mod itself.
 
 | Effect | Default key | Default | What it does |
 |---|---|---|---|
-| `tiny` | Numpad 1 | 0.35x, 10s | Shrinks Flippy. **Host only.** |
-| `huge` | Numpad 2 | 2.5x, 10s | Makes Flippy enormous. **Host only.** |
+| `tiny` | Numpad 1 | 0.35x, 10s | Shrinks Flippy. **Host only** in `Shared` mode; per-player in `Personal`. |
+| `huge` | Numpad 2 | 2.5x, 10s | Makes Flippy enormous. **Host only** in `Shared` mode; per-player in `Personal`. |
 | `break` | Numpad 3 | 6s | Shatters phones and holds them broken. Duration `0` lets the game repair them on its own schedule. |
 | `checkpoint_up` | Numpad 4 | instant | Teleports up to a higher unlocked checkpoint. |
 | `checkpoint_down` | Numpad 5 | instant | Teleports down to a lower unlocked checkpoint. |
-| `gravity_high` | Numpad 6 | 2.5x, 10s | Heavy gravity. |
+| `gravity_high` | Numpad 6 | 2.5x, 10s | **HIGH GRAVITY**: pulls Flippy down harder. Does not change its mass. |
 | `gravity_low` | Numpad 7 | 0.25x, 10s | Floaty gravity. |
 | `reverse_controls` | Numpad 8 | 15s | Inverts the movement controls. |
 | `vibrate` | Numpad 9 | 8s | The help beam's buzz, without the beam: continuous shake plus the beam's own hop impulses. |
 | `no_jump` | Numpad / | 8s | Blocks jumping. |
 | `no_air_control` | Numpad * | 10s | Removes air control. |
-| `slowmo` | Numpad - | 0.5x, 8s | Slow motion. **Host only.** |
-| `speedup` | Numpad + | 1.75x, 8s | Fast forward. **Host only.** |
+| `slowmo` | Numpad - | 0.5x, 8s | Slow motion. **Host only**, and refused entirely in `Personal` mode. |
+| `speedup` | Numpad + | 1.75x, 8s | Fast forward. **Host only**, and refused entirely in `Personal` mode. |
 | `freeze` | F1 | 3s | Locks Flippy in place mid-air and ignores input. Very aggressive, keep it short. |
 | `moon_jump` | F2 | 1.8x, 10s | Multiplies jump force. Shared tuning. |
 | `ice` | F3 | 0.2x, 12s | Cuts angular damping, Flippy slides everywhere. Shared tuning. |
 | `spin` | F4 | 3x, 8s | Multiplies torque. Shared tuning. |
-| `heavy` | F5 | 4x, 12s | Flippy weighs more and hits harder. |
+| `heavy` | F5 | 4x, 12s | **HEAVY (MASS)**: Flippy weighs more and hits harder. Gravity is left alone, so it does not fall any faster. |
 | `light` | F6 | 0.15x, 12s | Flippy weighs almost nothing. |
 | `drag` | F7 | 3, 10s | Thick air: linear damping, moves as if through syrup. |
 | `feather` | F8 | 0.25x, 12s | Caps fall speed. Shared tuning. |
@@ -45,19 +45,37 @@ Other keys: **Insert** opens the settings menu, **Numpad 0** reverts everything 
 
 ## The menu
 
-**Insert** opens an in-game menu with every effect and every option: on/off, key, duration
-and strength per effect, plus the global settings. Changes apply immediately and are saved
-when you close it.
+**Insert** opens an in-game menu. It has six pages:
+
+| Page | What is on it |
+|---|---|
+| `EFFECTS` | on/off, key, duration and strength for every effect |
+| `SPIN` | torque strength, spin cap, angular damping, per-axis phone torque, error margin, and the game's spin speed to torque table |
+| `JUMP` | jump forces, cooldown, buffer and the anti wall-jump windows |
+| `AIR` | terminal velocity and the air control settings |
+| `GLOBAL` | session mode, cooldown, retrigger, host sync, size side effects, key binds |
+| `PRESETS` | saved settings, see below |
+
+Changes apply immediately and are saved when you close it.
 
 ```
 ↑↓  move between rows        Tab      next field on the row (Shift+Tab back)
 ←→  change the value         Enter    toggle, or rebind when on a key field
-Del default the field        Insert   close
+Del default the field        Q/E      previous / next page        Insert   close
 ```
 
-Hold **Shift** while pressing ←→ to move in bigger steps. The menu is driven entirely by the
-keyboard, not the mouse: `GUI.Button` and `GUI.TextField` are stripped in this IL2CPP build
-and crash the game, so the menu only ever draws labels.
+Hold **Shift** while pressing ←→ to move in bigger steps.
+
+The mouse works too: hovering a row picks it up, clicking a field selects it, and **the wheel
+over any number changes it** — quicker than aiming at the `‹ ›` arrows a selected number grows,
+which are there for anyone who would rather click. A number under the cursor takes the wheel
+first, so the list only scrolls when you are not pointing at one. Both routes run the same
+code, so it does not matter which you use.
+
+None of that goes through IMGUI's own widgets. `GUI.Button` and `GUI.TextField` are stripped
+in this IL2CPP build and crash the game, so every control is a label on a filled rectangle
+with a hit test underneath, and keys are read through the Input System in `Update` like the
+rest of the mod.
 
 While the menu is open, effect hotkeys are off and the game stops reacting to the keyboard —
 the arrow keys move the selection, not Flippy. That goes through the game's own `BlockInput`
@@ -95,36 +113,127 @@ The freeze and vibrate paths go through the game's streamer tooling, which is ga
 mode is off or your Steam id is not whitelisted, the call is refused and the effect falls back
 to being local. The log says which happened.
 
-## Sending effects to the clients
+## Sending the host's state to the clients
 
 For the effects the game does not replicate, writing them onto the host's copy of a remote
 player does nothing: in FishNet each client simulates its own Flippy and only the resulting
 transform is replicated, so the owner's next tick overwrites whatever the host wrote. The host
 has to tell the other clients, and their own copy of the mod applies it locally.
 
-The awkward part is that FishNet generates a serializer **per broadcast type at compile time**.
-A type declared in the mod has none and cannot be sent at all, and the two broadcast structs
-FishNet ships are both wired into game logic — sending those would make clients think a player
-connected or that the scene changed.
+Two earlier designs failed and both failures shaped the one that is in there.
 
-So the message rides on `EHS.Network.SteamAuthBroadcast`, the game's own broadcast type: it
-already has a generated serializer and it carries a `byte[]` to put a payload in. Reusing it is
-safe because of the **direction**. Only `SteamServerAuthenticator` registers a handler for it,
-and only on the server, because authentication is client-to-server. Nothing in the game listens
-for it on a client, so host-to-client sends of this type would otherwise never happen and cannot
-be mistaken for a real one. The `SecretCode` field is tagged `ChaosIsHard/1` on top, so a stray
-message is ignored rather than misread.
+A **custom FishNet broadcast** could not be sent at all: FishNet generates a serializer per
+broadcast type at compile time, so a type declared in the mod has none. **Riding on the game's
+`SteamAuthBroadcast`** got further but died on the receiving end — Il2CppInterop cannot build a
+native thunk for a delegate taking a non-blittable struct. Anything callback-shaped hits that
+wall, so what is there now polls instead of registering a handler.
 
-The payload is 11 bytes: version, apply-or-stop, effect index, magnitude, duration. Stops are
-sent explicitly rather than as a toggle — a message that went missing would otherwise leave the
-two sides inverted from then on.
+The carrier is `PlayerNetworked.LookDirectionSyncVar`, a `Vector3` SyncVar whose only consumer
+in the game is the troll mode look debug overlay. Three floats is not much, so four kinds of
+message take turns over it every 0.1s, told apart by the whole number in `x`:
 
-**This is the one part that has a real chance of not working.** The generic instantiations it
-needs (`ServerManager.Broadcast` and `ClientManager.RegisterBroadcast` over `SteamAuthBroadcast`)
-are ones the game itself never uses, and IL2CPP compiles generics ahead of time, so a given build
-may simply not contain them. Every entry point is guarded: if it fails, the mod logs why once and
-carries on exactly as it did before, with those effects staying local. Look for
-`Network sync is up` in the log to confirm it took.
+| Tag in `x` | Payload in `x` | `y` | `z` | Sent by |
+|---|---|---|---|---|
+| `1 × 2^20` | bitmask of the effects that are on | spin fix | weight influence | host, `Shared` |
+| `4 × 2^20` | same bitmask, ignored | spin fix | weight influence | host, `Personal` |
+| `2 × 2^20` | 20-bit hash of a setting's key | its value | 1 when unset | host, `Shared` |
+| `3 × 2^20` | — | that player's own size | reserved | everyone, `Personal` |
+
+The session mode is the difference between the first two tags rather than a field or a synced
+setting. That is deliberate: in `Personal` mode a client ignores the host's settings, so a mode
+that travelled as a setting would be ignored along with them and there would be no way back.
+As a tag it arrives with every state message and cannot be switched off by the very thing it
+controls.
+
+The tags matter for a second reason. A client reads this off every player it can see,
+including its own, and an untouched SyncVar is `(0,0,0)` — which without a tag is a perfectly
+valid message. A real look direction is a unit vector, so a number that large cannot be one
+either. Everything stays inside a float32's exact integer range of 2^24.
+
+The size message is the one thing a client sends rather than receives. Whether FishNet lets it
+is down to how the game set that SyncVar's write permission up, and that cannot be read out of
+the interop — so the first write is read back and checked, and a refusal gets a line in the
+log. If it is refused, personal sizes still look right to their owner and simply never reach
+anybody else.
+
+It publishes **state**, not events. An apply/stop pair can be lost or coalesced, and a lost
+stop leaves a client stuck with an effect forever. Publishing what is currently true is
+self-healing: the next update corrects whatever was missed, and it is compared against what is
+actually running rather than against the last message seen.
+
+## Session modes
+
+`General/LobbyMode` on the host decides how a session works. A client follows whatever the
+host is in — the row is greyed out with `the host decides this` — and falls back to its own
+setting five seconds after the host goes quiet.
+
+**`Shared`** is the mod as it has always been. What the host fires reaches everyone, and the
+host's settings decide how it behaves. `tiny`, `huge`, `slowmo` and `speedup` are host-only,
+because the values behind them are session-wide.
+
+**`Personal`** is everyone for themselves. Each player fires their own effects with their own
+settings and nothing lands on anybody else. In this mode:
+
+- **Size is per-player.** `tiny` and `huge` stop being host-only and only ever change the one
+  player who fired them. See below.
+- **Gravity is per-player**, through the local multiplier the game already has.
+- **Time scale is refused**, for anyone. The clock is the one thing a session has to agree
+  on — a client running its own would be rubber-banded straight back by FishNet.
+- **Nothing is synced.** No effect mask, no settings: your torque, your magnitudes, your
+  durations. Otherwise a `tiny` fired by two people would come out exactly the same size,
+  which rather defeats the point.
+
+Changing mode mid-session drops everything currently applied on every machine and rebuilds it
+from what the new mode says. That costs one flicker and is the only way to be sure nothing is
+left stranded — switching to `Personal` stops the reconciler, so anything the host had put on
+a client would otherwise sit there with nobody left to take it off.
+
+## Per-player size
+
+The game has no way to make one player small. `SyncedSizeMultiplier` is a SyncVar for the
+whole session, and `ApplySize(PlayerRef)` — the only per-player entry point there is — reads
+that same number.
+
+So `Personal` mode does it directly: each player scales their own Flippy's root transform,
+which is what the game scales too, and which is why it is a real physics change and not a
+visual one. Everyone else's copy of that player is scaled the same way from the size they
+publish over the mod's channel, so what you see is what they are.
+
+Remote players are only simulated on their owner's machine, so scaling them here is for what
+you see and what you bump into locally. Their own physics stays theirs.
+
+The scale is only rewritten when it has drifted, because the game rewrites it itself on
+respawn and whenever its own multiplier changes, and fighting over it every frame would be
+visible. Leaving `Personal` mode puts everyone back to whatever the game says they should be.
+
+## Everything the host decides (Shared mode)
+
+In `Shared` mode, every setting that changes how the game plays is the host's call and clients
+follow: the player tuning, each effect's on/off, duration and strength, the cooldown, the
+retrigger rule, challenge mode and the size side effects. A lobby therefore plays by one set of
+rules rather than by each person's own copy of them. In `Personal` mode none of this applies —
+everyone is on their own numbers.
+
+Left out are the things that are nobody else's business — the key binds, the overlay size and
+the key logging — because they say nothing about how the game behaves and your own choices
+there should survive joining someone's lobby.
+
+**A client's config file is never written to.** The host's values sit on top of it in memory,
+and are dropped as soon as five seconds go by without hearing from a host. Writing them into
+the client's own entries would look identical for a session and then quietly persist, because
+the menu saves on close: join one lobby, lose your settings. In the menu the affected fields
+are greyed out and read `set by the host`, and the header says `CLIENT · host's settings`.
+
+Values are addressed by a 20-bit hash of their config key rather than by position in a list.
+Position would be fragile — the spin-to-torque rows are discovered at runtime, and a host and
+a client that disagreed on how many there were would write each other's values into the wrong
+fields. A hash of the key means the same thing on both machines or means nothing at all, and
+a key the client does not know is simply ignored. Collisions are checked for once at startup
+rather than trusted.
+
+Changing a value in the menu sends it on the next tick. Behind that, a slow sweep re-sends
+everything in turn, which is what gets a client that joined late, missed a message or reloaded
+the mod back in line without anyone having to notice it went wrong.
 
 ## Size side effects
 
@@ -193,12 +302,60 @@ matches; if the host shortened `tiny` to 4s, the client's bar still runs to 10s.
 Effects with no synced counterpart — break, freeze, the control ones — happen only on the
 host and leave nothing for a client to detect, so they are not mirrored.
 
+## Player tuning
+
+The `SPIN`, `JUMP` and `AIR` pages write straight into the game's `PlayerSettingsSO`, which
+is where the spin speed actually lives. A value you have not touched reads `(game)` and is
+left exactly as the game shipped it — nothing is written until you move it, because that
+asset is shared by the whole session and guessing at a default nobody documented would
+change the game for someone who never opened the menu. `Del` hands one value back, `RESET
+ALL` hands the whole page back.
+
+The effects that write to the same asset — `spin`, `ice`, `moon_jump`, `long_jump`,
+`feather` — are computed from your tuned value and revert to it, so a spin effect running
+out does not quietly undo the torque you set.
+
+The rows of the spin speed to torque table are not in the mod's source: their number and
+their columns are read off a live asset the first time you are in-game, and they appear on
+the `SPIN` page once they have been. A row the game hands out as a copy rather than a
+reference cannot be written to, and shows up greyed out as `read-only in this build` instead
+of pretending to work.
+
+The two curve-shaped settings sitting next to these — the horizontal jump demultiplier and
+the air control strength by velocity — are left alone. A curve cannot be driven from a
+numeric row.
+
+## Presets
+
+The `PRESETS` page saves named settings to `BepInEx\plugins\ChaosIsHard\Presets\`, as two
+independent kinds:
+
+- `<name>.params.json` — everything except the key binds: the player tuning, every effect's
+  on/off, duration and strength, the cooldown, the size side effects.
+- `<name>.binds.json` — the key binds only.
+
+They are separate because they are shared for different reasons. A set of parameters
+describes how the game should feel and travels between people; binds are personal and depend
+on what your stream integration is set up to send. Loading one never touches the other.
+
+Type a name into the field at the top and press `SAVE` (or Enter). Each row has `LOAD` and
+`DELETE`; deleting asks once, turning red and reading `SURE?` for three seconds. `↑↓` picks a
+row, `Enter` loads it, `Del` deletes it, `Tab` switches between the two lists.
+
+Values are stored the same way the `.cfg` stores them, so the files stay readable and a
+preset written by an older version still loads: keys it does not recognise are skipped and
+anything it does not mention is left as it is. A file that will not parse is still listed, so
+it can be deleted from in-game rather than leaving the list stuck.
+
 ## Settings file
 
 Everything lives in `BepInEx\plugins\ChaosIsHard\ChaosIsHard.cfg`, next to the dll rather
 than in `BepInEx\config`, so the whole mod is one folder you can copy between installs and
 keep your binds. It is written when you close the menu — not only on a clean shutdown — so
 an alt-F4 or a crash does not lose what you just changed.
+
+The player tuning lives in its `[Tuning]` section, where `NaN` means "leave the game's own
+value alone".
 
 ## Host only, and why
 

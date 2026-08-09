@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ChaosIsHard.Sync;
 using EHS;
 using UnityEngine;
 
@@ -101,18 +102,18 @@ namespace ChaosIsHard.Effects
 
             EffectOptions options = settings.Effects[def.Id];
 
-            if (!options.Enabled.Value)
+            if (!Synced.Value(options.Enabled))
             {
                 return Reject(ChaosCommandResult.RejectedDisabled, $"{def.Display} is disabled");
             }
 
-            if (def.Scope == EffectScope.SharedAsset && !settings.AllowSharedAssetEffects.Value)
+            if (def.Scope == EffectScope.SharedAsset && !Synced.Value(settings.AllowSharedAssetEffects))
             {
                 return Reject(ChaosCommandResult.RejectedDisabled,
                     $"{def.Display} needs General.AllowSharedAssetEffects");
             }
 
-            bool challenge = settings.ChallengeMode.Value;
+            bool challenge = Synced.Value(settings.ChallengeMode);
 
             ActiveEffect existing = Find(def.Id);
 
@@ -167,8 +168,8 @@ namespace ChaosIsHard.Effects
 
             var ctx = new EffectContext
             {
-                Duration = cmd.DurationOverride ?? (options.Duration?.Value ?? 0f),
-                Magnitude = cmd.MagnitudeOverride ?? (options.Magnitude?.Value ?? def.DefaultMagnitude),
+                Duration = cmd.DurationOverride ?? Synced.Value(options.Duration),
+                Magnitude = cmd.MagnitudeOverride ?? Synced.Value(options.Magnitude, def.DefaultMagnitude),
                 Source = cmd.Source,
                 PlayerIdentity = GameRefs.PlayerIdentity,
             };
@@ -194,7 +195,7 @@ namespace ChaosIsHard.Effects
                 return ChaosCommandResult.RejectedState;
             }
 
-            cooldowns[def.Id] = Time.unscaledTime + settings.GlobalCooldown.Value;
+            cooldowns[def.Id] = Time.unscaledTime + Synced.Value(settings.GlobalCooldown);
 
             // Instant effects have nothing to keep track of. A zero duration means the same
             // thing, except in challenge mode where nothing is meant to expire.
@@ -244,7 +245,7 @@ namespace ChaosIsHard.Effects
         {
             float duration = cmd.DurationOverride ?? entry.Ctx.Duration;
 
-            switch (settings.Retrigger.Value)
+            switch (Synced.Value(settings.Retrigger))
             {
                 case RetriggerMode.Ignore:
                     return ChaosCommandResult.RejectedCooldown;
@@ -320,7 +321,7 @@ namespace ChaosIsHard.Effects
         /// </summary>
         private void HandleChallengeModeOff(float now)
         {
-            if (settings.ChallengeMode.Value)
+            if (Synced.Value(settings.ChallengeMode))
             {
                 return;
             }

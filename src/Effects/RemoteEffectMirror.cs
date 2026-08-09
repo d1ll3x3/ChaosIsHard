@@ -58,8 +58,10 @@ namespace ChaosIsHard.Effects
 
         public void Tick()
         {
-            // As host we run the real effects, so mirroring would show everything twice.
-            if (NetRole.IsHost)
+            // As host we run the real effects, so mirroring would show everything twice. In
+            // Personal mode there is nothing to mirror either: the host's effects are the
+            // host's alone and never reach the synced multipliers this watches.
+            if (NetRole.IsHost || Sync.Lobby.IsPersonal)
             {
                 Clear();
                 return;
